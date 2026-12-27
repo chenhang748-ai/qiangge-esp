@@ -2,8 +2,10 @@
 //
 // 上半部分：iPhone18,2 (iPhone 17 Pro Max) / iOS 27.2.1 (24B156) 的内核偏移。
 //           来自 Terminus PR #8 的 device profile 与 docs/IPHONE18_2_24B156.md，已验证。
-// 下半部分：三角洲行动（UE4）的游戏结构偏移，全部是占位 0。
-//           必须按 docs/偏移更新.md 用 IDA/Ghidra 换成当前版本的值，否则读不出实体。
+// 下半部分：三角洲行动手游（DeltaForceClient 1.201.37117，UE4.27 定制）游戏结构偏移。
+//   来源：DeltaForce-iOS-SDK 实机 dump（MobileDumper-7）的 RVA 与字段偏移；
+//         ComponentToWorld 非 UPROPERTY，为运行时实测值 0x1B0。
+//   游戏更新后重新 dump，把这一段按新 SDK 改掉即可。
 
 #ifndef DFS_OFFSETS_H
 #define DFS_OFFSETS_H
@@ -39,45 +41,48 @@
 #define DFS_TABLE_ADDR_MASK          0x0000fffffffff000ULL
 
 // ═══════════════════════════════════════════════════════════════
-// 二、游戏（三角洲行动 UE4）偏移：占位 0，按 docs/偏移更新.md 更新
+// 二、游戏（三角洲行动手游 DeltaForceClient 1.201.37117，UE4.27 定制）
 // ═══════════════════════════════════════════════════════════════
 
-// -- 游戏主镜像 --
-// GWorld 全局指针在游戏主二进制里的文件偏移（IDA 里看到的是 imageBase+偏移）。
-// 运行时地址 = DFSGameImageBase() + DFS_GO_GWORLD_FILE_OFFSET。
-#define DFS_GO_GWORLD_FILE_OFFSET            0x0000000ULL
+// -- 游戏主镜像（RVA，相对 DeltaForceClient __TEXT 起点）--
+#define DFS_GO_GWORLD_FILE_OFFSET            0x1178B44E0ULL
+#define DFS_GO_GOBJECTS_FILE_OFFSET          0x1177A17B8ULL
+#define DFS_GO_GNAMES_FILE_OFFSET            0x1173776C0ULL
+#define DFS_GO_GENGINE_FILE_OFFSET           0x1178B1C98ULL
 
 // -- UWorld --
-#define DFS_GO_UWORLD_OWNING_GAME_INSTANCE   0x000     // UWorld::OwningGameInstance
-#define DFS_GO_UWORLD_GAMESTATE              0x000     // UWorld::GameState
+#define DFS_GO_UWORLD_PERSISTENT_LEVEL       0x0F8    // UWorld::PersistentLevel
+#define DFS_GO_UWORLD_LEVELS                 0x158    // UWorld::Levels
+#define DFS_GO_UWORLD_OWNING_GAME_INSTANCE   0x190    // UWorld::OwningGameInstance
+
+// -- ULevel --
+#define DFS_GO_LEVEL_ACTORS                  0x098    // ULevel::Actors  TArray<AActor*>
+
+// -- AActor / ACharacter --
+#define DFS_GO_PAWN_ROOT_COMPONENT           0x180    // AActor::RootComponent
+#define DFS_GO_PAWN_MESH                     0x3D0    // ACharacter::Mesh（USkeletalMeshComponent*）
 
 // -- UGameInstance / ULocalPlayer / APlayerController --
-#define DFS_GO_GAMEINSTANCE_LOCAL_PLAYERS    0x000     // UGameInstance::LocalPlayers  TArray<ULocalPlayer*>
-#define DFS_GO_LOCALPLAYER_PLAYERCONTROLLER  0x000     // ULocalPlayer::PlayerController
-#define DFS_GO_PLAYERCONTROLLER_CAMERA_MGR   0x000     // APlayerController::PlayerCameraManager
+#define DFS_GO_GAMEINSTANCE_LOCAL_PLAYERS    0x38     // UGameInstance::LocalPlayers  TArray
+#define DFS_GO_LOCALPLAYER_PLAYERCONTROLLER  0x30     // ULocalPlayer::PlayerController
+#define DFS_GO_PLAYERCONTROLLER_PAWN         0x3F0    // APlayerController::AcknowledgedPawn
+#define DFS_GO_PLAYERCONTROLLER_CAMERA_MGR   0x408    // APlayerController::PlayerCameraManager
+#define DFS_GO_PLAYERCONTROLLER_CONTROL_ROT  0x3D8    // APlayerController::ControlRotation
 
-// -- APlayerCameraManager --
-// 指向 FMinimalViewInfo（POV）的偏移；FMinimalViewInfo 内部固定：
-//   +0x00 FVector Location, +0x0C FRotator Rotation, +0x18 float FOV
-#define DFS_GO_CAMERA_POV                    0x000
+// -- APlayerCameraManager / FMinimalViewInfo --
+// manager + 0x3E0 (CameraCache, FCameraCacheEntry) + 0x10 (POV) = 0x3F0
+#define DFS_GO_CAMERA_POV                    0x3F0
+#define DFS_GO_CAMERA_POV_ROT                0x10     // FMinimalViewInfo::Rotation
+#define DFS_GO_CAMERA_POV_FOV                0x1C     // FMinimalViewInfo::FOV
 
-// -- AGameStateBase --
-#define DFS_GO_GAMESTATE_PLAYER_ARRAY        0x000     // AGameStateBase::PlayerArray  TArray<APlayerState*>
+// -- USkinnedMeshComponent / USkeletalMeshComponent --
+#define DFS_GO_MESH_BONE_TRANSFORMS          0x0A18   // CachedComponentSpaceTransforms TArray<FTransform>
+#define DFS_GO_MESH_BONE_TRANSFORMS_ALT      0x0A08   // CachedBoneSpaceTransforms（备选）
+#define DFS_GO_MESH_SKELETAL_MESH            0x718    // USkinnedMeshComponent::SkeletalMesh
 
-// -- APlayerState --
-#define DFS_GO_PLAYERSTATE_PAWN              0x000     // APlayerState::Pawn
-#define DFS_GO_PLAYERSTATE_PLAYERNAME        0x000     // APlayerState::PlayerName  FString
-#define DFS_GO_PLAYERSTATE_TEAM              0x000     // APlayerState::TeamNumber（int32，可留 0 不用）
-
-// -- APawn / ACharacter --
-#define DFS_GO_PAWN_ROOT_COMPONENT           0x000     // AActor::RootComponent
-#define DFS_GO_PAWN_MESH                     0x000     // ACharacter::Mesh（USkeletalMeshComponent*）
-#define DFS_GO_PAWN_HEALTH                   0x000     // 血量（可留 0 不用；游戏字段，版本敏感）
-
-// -- USceneComponent / USkinnedMeshComponent --
-// 组件到世界的 FTransform（0x30 字节：Quat@0x0, Translation@0x10, Scale3D@0x20）
-#define DFS_GO_COMPONENT_TO_WORLD            0x000
-// USkinnedMeshComponent::BoneSpaceTransforms  TArray<FTransform>
-#define DFS_GO_MESH_BONE_TRANSFORMS          0x000
+// -- USceneComponent --
+// ComponentToWorld：FTransform 0x30（Quat@0x0, Translation@0x10, Scale@0x20）
+// UE4.27 里不是 UPROPERTY，dump 不出，这里是运行时打分实测值。
+#define DFS_GO_COMPONENT_TO_WORLD            0x1B0
 
 #endif

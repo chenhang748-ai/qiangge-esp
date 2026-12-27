@@ -10,7 +10,7 @@
 #define DFS_BUTTON_OPEN      @"强哥 · 骨骼透视"
 
 // 目标进程名（p_comm，最多 15 个字符；先用面板里的「进程」按钮确认真实名字，再改这里）
-#define DFS_TARGET_PROC_NAME "DeltaForce"
+#define DFS_TARGET_PROC_NAME "DeltaForceClient"
 
 // ===== 功能开关（1 开 / 0 关）=====
 #define DFS_ENABLE_SKELETON   1   // 骨骼线
@@ -18,7 +18,7 @@
 #define DFS_ENABLE_DISTANCE   1   // 距离
 #define DFS_ENABLE_HP_BAR     0   // 血条
 #define DFS_ENABLE_RADAR      1   // App 内雷达
-#define DFS_ENABLE_TEAM_COLOR 1   // 队伍着色（需要填队伍偏移）
+#define DFS_ENABLE_TEAM_COLOR 0   // 队伍着色（需要填队伍偏移）
 
 // ===== 颜色（0.0 ~ 1.0）=====
 #define DFS_COLOR_ENEMY_R 0.96f

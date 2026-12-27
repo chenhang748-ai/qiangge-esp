@@ -165,6 +165,9 @@ static BOOL dfs_worldToScreen(const DFSCamera *cam, DFSVec3 p, float *sx, float 
 // 相机 / 玩家数组 / 名字 / 骨骼
 // ---------------------------------------------------------------------------
 
+static uint64_t gLocalPC = 0;
+static uint64_t gLocalPawn = 0;
+
 static BOOL dfs_readCamera(DFSCamera *cam)
 {
     if (!gGameImageBase) return NO;
@@ -173,6 +176,7 @@ static BOOL dfs_readCamera(DFSCamera *cam)
     uint64_t gi = 0;
     if (!dfs_rd64(world + DFS_GO_UWORLD_OWNING_GAME_INSTANCE, &gi) || !gi) return NO;
 
+    // UGameInstance::LocalPlayers  TArray<ULocalPlayer*>
     uint64_t lpData = 0;
     uint32_t lpCount = 0;
     if (!dfs_rd64(gi + DFS_GO_GAMEINSTANCE_LOCAL_PLAYERS, &lpData)) return NO;
@@ -183,17 +187,27 @@ static BOOL dfs_readCamera(DFSCamera *cam)
     if (!dfs_rd64(lpData, &localPlayer) || !localPlayer) return NO;
     uint64_t pc = 0;
     if (!dfs_rd64(localPlayer + DFS_GO_LOCALPLAYER_PLAYERCONTROLLER, &pc) || !pc) return NO;
+
+    gLocalPC = pc;
+    gLocalPawn = 0;
+    uint64_t pawn = 0;
+    if (dfs_rd64(pc + DFS_GO_PLAYERCONTROLLER_PAWN, &pawn) && pawn) gLocalPawn = pawn;
+
     uint64_t mgr = 0;
     if (!dfs_rd64(pc + DFS_GO_PLAYERCONTROLLER_CAMERA_MGR, &mgr) || !mgr) return NO;
 
+    // APlayerCameraManager::CameraCache(0x3E0) + 0x10 → FMinimalViewInfo POV
+    // DFM 布局：Location +0x00 / Rotation +0x10 / FOV +0x1C
     uint64_t pov = mgr + DFS_GO_CAMERA_POV;
-    float head[6];
-    if (!dfs_rd(pov, head, sizeof(head))) return NO;   // Location(3) + Rotation(3)
+    float loc[3] = {0, 0, 0};
+    float rot[3] = {0, 0, 0};
     float fov = 90.0f;
-    dfs_rdF32(pov + 24, &fov);
+    if (!dfs_rd(pov, loc, sizeof(loc))) return NO;
+    if (!dfs_rd(pov + DFS_GO_CAMERA_POV_ROT, rot, sizeof(rot))) return NO;
+    if (!dfs_rdF32(pov + DFS_GO_CAMERA_POV_FOV, &fov)) return NO;
 
-    cam->location = (DFSVec3){ head[0], head[1], head[2] };
-    cam->rotation = (DFSRot){ head[3], head[4], head[5] };
+    cam->location = (DFSVec3){ loc[0], loc[1], loc[2] };
+    cam->rotation = (DFSRot){ rot[0], rot[1], rot[2] };
     cam->fov = fov;
     return YES;
 }
@@ -285,6 +299,13 @@ const DFSEntity *DFSESPEntities(int *countOut)
 DFSCamera DFSESPLastCamera(void) { return gCamera; }
 BOOL DFSESPHasCamera(void) { return gHasCamera; }
 
+static BOOL dfs_bonesConfigured(void)
+{
+    for (int i = 0; i < DFS_MAX_BONES; i++)
+        if (gBoneIndex[i] != 0) return YES;
+    return NO;
+}
+
 int DFSESPReadOnce(void)
 {
     if (!gHasTarget || !gGameImageBase || !DFSKernelIsReady()) return -1;
@@ -296,58 +317,52 @@ int DFSESPReadOnce(void)
 
     uint64_t world = 0;
     if (!dfs_rd64(gGameImageBase + DFS_GO_GWORLD_FILE_OFFSET, &world) || !world) return -1;
-    uint64_t gs = 0;
-    if (!dfs_rd64(world + DFS_GO_UWORLD_GAMESTATE, &gs) || !gs) return -1;
+    uint64_t level = 0;
+    if (!dfs_rd64(world + DFS_GO_UWORLD_PERSISTENT_LEVEL, &level) || !level) return -1;
 
-    DFSTArray players;
-    if (!dfs_rdTArray(gs + DFS_GO_GAMESTATE_PLAYER_ARRAY, &players)) return -1;
+    // ULevel::Actors  TArray<AActor*>
+    DFSTArray actors;
+    if (!dfs_rdTArray(level + DFS_GO_LEVEL_ACTORS, &actors)) return -1;
 
     int count = 0;
-    uint32_t n = players.count;
-    if (n > DFS_MAX_PLAYERS) n = DFS_MAX_PLAYERS;
+    uint32_t n = actors.count;
+    if (n > 4096) n = 4096;   // 一帧最多扫 4096 个 actor
+    BOOL bonesOn = dfs_bonesConfigured();
 
     for (uint32_t i = 0; i < n && count < DFS_MAX_PLAYERS; i++) {
-        uint64_t ps = 0;
-        if (!dfs_rd64(players.data + (uint64_t)i * 8, &ps) || !ps) continue;
-        uint64_t pawn = 0;
-        if (!dfs_rd64(ps + DFS_GO_PLAYERSTATE_PAWN, &pawn) || !pawn) continue;
+        uint64_t actor = 0;
+        if (!dfs_rd64(actors.data + (uint64_t)i * 8, &actor) || !actor) continue;
+        if (gLocalPawn && actor == gLocalPawn) continue;
+
+        // 只认带 SkeletalMeshComponent 的角色（ACharacter::Mesh @ 0x3D0）
+        uint64_t mesh = 0;
+        if (!dfs_rd64(actor + DFS_GO_PAWN_MESH, &mesh) || !mesh) continue;
         uint64_t root = 0;
-        if (!dfs_rd64(pawn + DFS_GO_PAWN_ROOT_COMPONENT, &root) || !root) continue;
+        if (!dfs_rd64(actor + DFS_GO_PAWN_ROOT_COMPONENT, &root) || !root) continue;
 
         DFSTransform rootT;
         if (!dfs_rdTransform(root + DFS_GO_COMPONENT_TO_WORLD, &rootT)) continue;
         DFSVec3 loc = { rootT.tx, rootT.ty, rootT.tz };
+        if (loc.x == 0.0f && loc.y == 0.0f && loc.z == 0.0f) continue;
+        if (fabsf(loc.x) > 200000.0f || fabsf(loc.y) > 200000.0f ||
+            fabsf(loc.z) > 200000.0f) continue;
 
         DFSVec3 d = { loc.x - cam.location.x, loc.y - cam.location.y, loc.z - cam.location.z };
         float dist = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z) / 100.0f;
-        if (dist < 1.5f || dist > 800.0f) continue;   // 1.5m 内算自己；800m 外丢弃
+        if (dist < 1.5f || dist > 800.0f) continue;
 
         DFSEntity *e = &gEntities[count];
         memset(e, 0, sizeof(*e));
         e->valid = 1;
         e->distance = dist;
         e->world = loc;
-        dfs_readFString(ps + DFS_GO_PLAYERSTATE_PLAYERNAME, e->name, sizeof(e->name));
 
-        uint32_t team = 0;
-        if (dfs_rd32(ps + DFS_GO_PLAYERSTATE_TEAM, &team)) {
-            (void)team; // 队伍着色：把本地队伍填进来即可比较（见 docs/偏移更新.md）
-        }
-        float hp = 0, maxHp = 100;
-        if (DFS_GO_PAWN_HEALTH && dfs_rdF32(pawn + DFS_GO_PAWN_HEALTH, &hp)) {
-            e->health = hp;
-            e->maxHealth = maxHp;
-        }
-
-        // 骨骼：USkeletalMeshComponent::BoneSpaceTransforms
-        uint64_t mesh = 0;
+        // 骨骼：USkeletalMeshComponent::CachedComponentSpaceTransforms (TArray<FTransform> @ 0xA18)
         DFSTransform meshT = rootT;
-        if (dfs_rd64(pawn + DFS_GO_PAWN_MESH, &mesh) && mesh) {
-            dfs_rdTransform(mesh + DFS_GO_COMPONENT_TO_WORLD, &meshT);
-        }
+        dfs_rdTransform(mesh + DFS_GO_COMPONENT_TO_WORLD, &meshT);
 
         BOOL usedBones = NO;
-        if (mesh) {
+        if (bonesOn) {
             DFSTArray boneArr;
             if (dfs_rdTArray(mesh + DFS_GO_MESH_BONE_TRANSFORMS, &boneArr)) {
                 usedBones = YES;
@@ -369,7 +384,7 @@ int DFSESPReadOnce(void)
         }
         if (!usedBones) dfs_fallbackSkeleton(e, &cam, loc);
 
-        // 包围框：头顶用 +170cm，脚底用 root 位置
+        // 包围框：头顶 +170cm，脚底 root 位置
         float topX = 0, topY = 0, botX = 0, botY = 0;
         BOOL haveTop = dfs_worldToScreen(&cam, (DFSVec3){ loc.x, loc.y, loc.z + 170 },
                                          &topX, &topY);
